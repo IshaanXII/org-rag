@@ -11,8 +11,9 @@ Built with **FastAPI · OpenAI / Google Gemini · ChromaDB · Qdrant · PostgreS
 
 ## Live demo
 
-**Hosted demo:** `https://orgrag.onrender.com` *(replace with the Render URL after the first
-deployment)*
+**Live demo:** https://orgrag.onrender.com
+
+**Source:** https://github.com/IshaanXII/org-rag
 
 The free Render deployment runs the complete three-vector-store stack inside one container:
 ChromaDB embedded, Qdrant in local mode, and PostgreSQL/pgvector via `pgserver`. The 12-document
@@ -93,6 +94,8 @@ Requirements: Docker Desktop with Compose, and either an OpenAI API key or a fre
 Studio (Gemini) API key.
 
 ```powershell
+git clone https://github.com/IshaanXII/org-rag.git
+cd org-rag
 Copy-Item .env.example .env
 ```
 
@@ -169,7 +172,7 @@ free hosting provides one 512 MB container, not a Docker Compose stack.
    - `GOOGLE_API_KEY` — the free Gemini key from AI Studio.
    - `ADMIN_PASSWORD` — a strong password used only for the hosted admin account.
 4. Deploy. The first build takes a few minutes. The service URL is shown in the dashboard.
-5. Replace the placeholder at the top of this README with the real URL.
+5. Open the live URL and sign in with the demo accounts below.
 
 The hosted image is [`Dockerfile.render`](Dockerfile.render). It runs all three stores in one
 container:
