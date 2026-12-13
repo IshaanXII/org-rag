@@ -172,8 +172,7 @@ export function LoginPage() {
           </form>
 
           <p className="login-hint">
-            Use the credentials supplied by your administrator. The seeded admin account is
-            documented in the project README.
+            Use the credentials supplied by your administrator.
           </p>
         </div>
       </section>
