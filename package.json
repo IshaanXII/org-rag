@@ -1,0 +1,15 @@
+{
+  "name": "org-rag",
+  "version": "1.0.0",
+  "description": "A single, access-aware knowledge assistant for the whole organization. Employees ask questions in natural language; specialist department agents search the right knowledge bases; a synthesizer writes one cited markdown answer. Administrators manage departments, documents, users, and document-level visibility.",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC"
+}
