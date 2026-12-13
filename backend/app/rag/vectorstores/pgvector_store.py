@@ -15,7 +15,21 @@ class PgVectorStore:
     backend = "pgvector"
 
     def __init__(self) -> None:
-        self._dsn = settings.pg_dsn
+        self._embedded_server = None
+        if settings.pg_embedded:
+            try:
+                import pgserver
+
+                data_dir = settings.pg_embedded_path
+                data_dir.mkdir(parents=True, exist_ok=True)
+                self._embedded_server = pgserver.get_server(str(data_dir))
+                self._dsn = self._embedded_server.get_uri()
+            except Exception as exc:  # noqa: BLE001
+                raise VectorStoreError(
+                    f"Embedded PostgreSQL/pgvector could not be started: {exc}"
+                ) from exc
+        else:
+            self._dsn = settings.pg_dsn
 
     def _connect(self):
         try:

@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from .. import models
@@ -157,6 +158,62 @@ def _reasoning_options() -> dict:
     return {}
 
 
+def _is_rate_limit(exc: Exception) -> bool:
+    status = getattr(exc, "status_code", None)
+    text = str(exc)
+    return status == 429 or "429" in text or "RESOURCE_EXHAUSTED" in text
+
+
+def _retry_delay_seconds(exc: Exception, attempt: int) -> float:
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None) or {}
+    retry_after = headers.get("retry-after") or headers.get("Retry-After")
+    if retry_after:
+        try:
+            return min(max(float(retry_after), 1.0), 65.0)
+        except ValueError:
+            pass
+
+    text = str(exc)
+    for pattern in (
+        r"retry in ([0-9.]+)s",
+        r"retryDelay['\"]?\s*:\s*['\"]?([0-9.]+)s",
+    ):
+        match = re.search(pattern, text, re.IGNORECASE)
+        if match:
+            return min(max(float(match.group(1)) + 1.5, 2.0), 65.0)
+    return min(15.0 * (attempt + 1), 60.0)
+
+
+def _create_completion(client, **kwargs):
+    """Call the model, waiting out free-tier 429 responses instead of failing fast."""
+    attempts = 3
+    for attempt in range(attempts):
+        try:
+            return client.chat.completions.create(**kwargs)
+        except Exception as exc:  # noqa: BLE001
+            if not _is_rate_limit(exc):
+                raise
+            text = str(exc).lower()
+            if "per day" in text or "daily" in text:
+                raise AgentError(
+                    "The Gemini free-tier daily quota is exhausted. Try again after the quota resets."
+                ) from exc
+            if attempt == attempts - 1:
+                raise AgentError(
+                    "The Gemini free-tier rate limit was reached. Wait about a minute and try again."
+                ) from exc
+            delay = _retry_delay_seconds(exc, attempt)
+            logger.warning(
+                "Gemini rate limit reached; retrying in %.1f seconds (attempt %s/%s).",
+                delay,
+                attempt + 1,
+                attempts,
+            )
+            time.sleep(delay)
+    raise AgentError("The model could not complete the request.")
+
+
 class Orchestrator:
     def __init__(self) -> None:
         self.max_steps = settings.max_agent_steps
@@ -253,7 +310,8 @@ class Orchestrator:
 
         for _step in range(self.max_steps):
             try:
-                response = client.chat.completions.create(
+                response = _create_completion(
+                    client,
                     model=settings.openai_chat_model,
                     messages=messages,
                     tools=tools,
@@ -261,6 +319,8 @@ class Orchestrator:
                     temperature=0.0,
                     **_reasoning_options(),
                 )
+            except AgentError:
+                raise
             except Exception as exc:  # noqa: BLE001
                 raise AgentError(f"Agent routing failed: {exc}") from exc
 
@@ -384,13 +444,16 @@ class Orchestrator:
         messages.append({"role": "user", "content": question})
 
         try:
-            response = client.chat.completions.create(
+            response = _create_completion(
+                client,
                 model=settings.openai_chat_model,
                 messages=messages,
                 temperature=0.2,
                 max_tokens=4096 if settings.provider == "google" else 1600,
                 **_reasoning_options(),
             )
+        except AgentError:
+            raise
         except Exception as exc:  # noqa: BLE001
             raise AgentError(f"Answer generation failed: {exc}") from exc
 

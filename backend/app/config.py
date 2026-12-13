@@ -4,6 +4,7 @@ from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
+HOSTED_SEED_PATH = Path(__file__).resolve().parent / "hosted_seed.json"
 
 
 class Settings(BaseSettings):
@@ -38,7 +39,13 @@ class Settings(BaseSettings):
 
     qdrant_url: str = "http://localhost:6333"
     qdrant_api_key: str = ""
+    qdrant_local_path: Path | None = None
     pg_dsn: str = "postgresql://rag:rag@localhost:5433/rag"
+    pg_embedded: bool = False
+    pg_data_dir: Path | None = None
+
+    hosted_demo: bool = False
+    hosted_reset: bool = False
 
     admin_email: str = "admin@company.com"
     admin_password: str = "ChangeMe123!"
@@ -55,6 +62,10 @@ class Settings(BaseSettings):
     @property
     def uploads_path(self) -> Path:
         return Path(self.upload_dir) if self.upload_dir else self.data_dir / "uploads"
+
+    @property
+    def pg_embedded_path(self) -> Path:
+        return Path(self.pg_data_dir) if self.pg_data_dir else self.data_dir / "pg"
 
     @property
     def sqlalchemy_url(self) -> str:

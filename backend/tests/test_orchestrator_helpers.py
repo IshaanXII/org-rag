@@ -1,12 +1,15 @@
 from types import SimpleNamespace
 
+from app.agents import orchestrator
 from app.agents.orchestrator import (
+    _create_completion,
     build_sources,
     dedupe_chunks,
     is_smalltalk,
     looks_org_related,
     select_evidence,
 )
+from app.agents.types import AgentError
 from app.rag.vectorstores.base import RetrievedChunk
 
 
@@ -61,3 +64,39 @@ def test_org_related_detection():
     assert looks_org_related("How many vacation days do I get?", departments)
     assert looks_org_related("What does finance say about budget approvals?", departments)
     assert not looks_org_related("Explain the CAP theorem in distributed systems", departments)
+
+
+class FakeRateLimitError(Exception):
+    status_code = 429
+
+
+def make_fake_client(failures: int, message: str):
+    state = {"calls": 0}
+
+    class Completions:
+        def create(self, **_kwargs):
+            state["calls"] += 1
+            if state["calls"] <= failures:
+                raise FakeRateLimitError(message)
+            return "ok"
+
+    return SimpleNamespace(chat=SimpleNamespace(completions=Completions())), state
+
+
+def test_completion_retries_rate_limits(monkeypatch):
+    client, state = make_fake_client(1, "429 quota exceeded; retry in 0.1s")
+    monkeypatch.setattr(orchestrator.time, "sleep", lambda _seconds: None)
+    assert _create_completion(client, model="test") == "ok"
+    assert state["calls"] == 2
+
+
+def test_completion_stops_on_daily_quota(monkeypatch):
+    client, state = make_fake_client(3, "429 daily quota exceeded")
+    monkeypatch.setattr(orchestrator.time, "sleep", lambda _seconds: None)
+    try:
+        _create_completion(client, model="test")
+    except AgentError as exc:
+        assert "daily quota" in str(exc).lower()
+    else:
+        raise AssertionError("Expected AgentError for daily quota")
+    assert state["calls"] == 1

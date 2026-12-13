@@ -1,0 +1,42 @@
+FROM node:20-alpine AS web
+
+WORKDIR /web
+COPY frontend/package*.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
+
+FROM python:3.12-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    DATA_DIR=/tmp/orgrag/data \
+    QDRANT_LOCAL_PATH=/tmp/orgrag/qdrant \
+    PG_EMBEDDED=1 \
+    PG_DATA_DIR=/tmp/orgrag/pg \
+    HOSTED_DEMO=1 \
+    HOSTED_RESET=1
+
+WORKDIR /app
+
+COPY backend/requirements.txt ./backend/requirements.txt
+COPY backend/requirements-render.txt ./backend/requirements-render.txt
+RUN pip install --no-cache-dir -r backend/requirements-render.txt
+
+COPY backend ./backend
+COPY sample_documents ./backend/sample_documents
+COPY --from=web /web/dist ./frontend/dist
+COPY scripts/render_start.sh /app/render_start.sh
+
+RUN chmod +x /app/render_start.sh && mkdir -p /tmp/orgrag
+
+WORKDIR /app/backend
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
+  CMD python -c "import os, urllib.request; urllib.request.urlopen('http://localhost:' + os.environ.get('PORT', '8000') + '/api/health', timeout=3)"
+
+CMD ["/app/render_start.sh"]

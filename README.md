@@ -9,6 +9,21 @@ Built with **FastAPI · OpenAI / Google Gemini · ChromaDB · Qdrant · PostgreS
 
 > The documents in `sample_documents/` are fictional and exist only for demonstration.
 
+## Live demo
+
+**Hosted demo:** `https://orgrag.onrender.com` *(replace with the Render URL after the first
+deployment)*
+
+The free Render deployment runs the complete three-vector-store stack inside one container:
+ChromaDB embedded, Qdrant in local mode, and PostgreSQL/pgvector via `pgserver`. The 12-document
+demo corpus is bundled with precomputed embeddings, so cold starts do not spend Gemini quota.
+The demo database is ephemeral and is reseeded whenever the instance restarts.
+
+Demo employee accounts are listed below. The hosted admin password is stored as a Render secret
+and is not published in this repository.
+
+For the full multi-container version with persistent volumes, use Docker Compose below.
+
 ## Features
 
 - **Multi-agent routing** — a tool-calling orchestrator consults one or more department agents,
@@ -28,8 +43,10 @@ Built with **FastAPI · OpenAI / Google Gemini · ChromaDB · Qdrant · PostgreS
   drawer layout, safe-area support.
 - **One-command Docker deployment** — app + Qdrant + pgvector with persistent volumes, startup
   seeding, and a health check.
+- **Free hosted profile** — a single Render Docker container with embedded Chroma, Qdrant, and
+  PostgreSQL/pgvector, precomputed demo embeddings, and automatic reseeding.
 - **Tested core** — chunking, RBAC derivation, evidence selection, citation building, intent
-  detection, plus a full frontend type-check/build.
+  detection, rate-limit retry, plus a full frontend type-check/build.
 
 ## Architecture at a glance
 
@@ -118,8 +135,8 @@ Then:
 docker compose up --build
 ```
 
-Open **http://localhost:8000** and sign in with the admin account from `.env` (defaults:
-`admin@company.com` / `ChangeMe123!`).
+Open **http://localhost:8000** and sign in with the admin account from `.env`
+(`ADMIN_EMAIL` / `ADMIN_PASSWORD`).
 
 Add the demo users (optional, useful for testing RBAC):
 
@@ -137,9 +154,42 @@ docker compose exec app python -m app.seed --demo
 | `finance.member@company.com` | `Member123!` | Employee | Finance & Accounts |
 | `legal.member@company.com` | `Member123!` | Employee | Legal & Compliance |
 
-> The admin row assumes the default `.env`. Set your own before the first boot. After boot,
-> changing the environment variable does not update an existing account; use the password
-> change/reset APIs instead.
+> Set `ADMIN_PASSWORD` to a strong value before the first boot. After boot, changing the
+> environment variable does not update an existing account; use the password change/reset APIs
+> instead.
+
+## Free hosted demo (Render)
+
+The repository includes a Render Blueprint and a self-contained hosted image. It exists because
+free hosting provides one 512 MB container, not a Docker Compose stack.
+
+1. Push this repository to GitHub (public, for an assignment).
+2. In [Render](https://render.com), choose **New → Blueprint** and connect the repository.
+3. Render reads [`render.yaml`](render.yaml) and asks for two secrets:
+   - `GOOGLE_API_KEY` — the free Gemini key from AI Studio.
+   - `ADMIN_PASSWORD` — a strong password used only for the hosted admin account.
+4. Deploy. The first build takes a few minutes. The service URL is shown in the dashboard.
+5. Replace the placeholder at the top of this README with the real URL.
+
+The hosted image is [`Dockerfile.render`](Dockerfile.render). It runs all three stores in one
+container:
+
+- ChromaDB persistent client in `/tmp/orgrag/data/chroma`
+- Qdrant embedded local mode in `/tmp/orgrag/qdrant`
+- PostgreSQL + pgvector from the `pgserver` wheel in `/tmp/orgrag/pg`
+
+`backend/app/hosted_seed.json` contains the 12 sample documents, 25 chunks, and their
+embeddings. On startup, `HOSTED_DEMO=1` seeds the users and corpus without calling Gemini.
+`HOSTED_RESET=1` wipes the ephemeral demo data first, so every restart is clean.
+
+Free-tier limitations:
+
+- The service sleeps after 15 minutes without traffic; the first request takes about a minute to
+  wake it, plus a few seconds to reseed.
+- Local files and admin uploads are lost on restart. Use the Docker Compose stack when data must
+  persist.
+- Gemini free tier enforces requests-per-minute limits. The orchestrator retries 429 responses
+  with the provider's retry delay and returns a friendly message if the daily quota is exhausted.
 
 ## Try it with the sample documents
 
@@ -251,6 +301,11 @@ All settings use environment variables (see `.env.example`).
 | `QDRANT_URL` | `http://localhost:6333` | Compose overrides to `http://qdrant:6333` |
 | `PG_DSN` | `postgresql://rag:rag@localhost:5433/rag` | Compose overrides to the `db` service; host port 5433 avoids a local PostgreSQL on 5432 |
 | `DATA_DIR` | `<repo>/data` | SQLite, ChromaDB, and uploads; Compose uses `/data` |
+| `HOSTED_DEMO` | `false` | Enables the single-container Render profile and bundled corpus |
+| `HOSTED_RESET` | `false` | Wipes ephemeral hosted data before reseeding; only for the demo profile |
+| `QDRANT_LOCAL_PATH` | unset | Use embedded Qdrant at this path instead of a Qdrant server |
+| `PG_EMBEDDED` | `false` | Start PostgreSQL/pgvector through `pgserver` instead of `PG_DSN` |
+| `PG_DATA_DIR` | `<DATA_DIR>/pg` | Data directory for the embedded PostgreSQL profile |
 | `MAX_UPLOAD_MB` | `25` | Upload size limit |
 | `TOP_K` | `4` | Passages per consulted department |
 | `MAX_AGENT_STEPS` | `4` | Orchestrator tool-loop cap |
@@ -301,9 +356,12 @@ org-rag/
 │   │   ├── models.py          # SQLAlchemy models
 │   │   ├── security.py        # JWT, hashing, RBAC helpers
 │   │   ├── seed.py            # idempotent admin/departments/demo users
-│   │   └── ingest_cli.py      # bulk ingestion
+│   │   ├── ingest_cli.py      # bulk ingestion
+│   │   ├── hosted.py          # Render demo reset + precomputed corpus seeding
+│   │   └── hosted_seed.json   # 12 documents / 25 chunks with embeddings
 │   ├── tests/
 │   ├── requirements.txt
+│   ├── requirements-render.txt
 │   └── requirements-dev.txt
 ├── frontend/
 │   ├── src/                   # React PWA: login, chat, admin
@@ -316,15 +374,20 @@ org-rag/
 │   ├── PLAN.md
 │   └── PROMPT.md
 ├── sample_documents/          # fictional docs across all visibility levels
-├── Dockerfile
+├── scripts/
+│   ├── export_hosted_seed.py  # rebuild hosted_seed.json from a live corpus
+│   └── render_start.sh
+├── Dockerfile                 # full Docker Compose image
+├── Dockerfile.render          # single-container free hosting image
 ├── docker-compose.yml
+├── render.yaml                # Render Blueprint
 ├── .env.example
 └── README.md
 ```
 
 ## Testing
 
-Backend:
+Backend (21 tests):
 
 ```powershell
 cd backend
@@ -352,6 +415,11 @@ visibility badges, copy and `.md` download, PWA service-worker registration, mob
 layout, and the admin console (7 departments / 12 documents / 5 users). Installing the PWA on a
 physical phone still depends on serving the app over HTTPS (or localhost).
 
+The single-container hosted profile was tested under Docker's 512 MB memory limit: all three
+stores seeded 12 documents / 25 chunks, the container used about 180 MB, and employee leave,
+expense, cross-department, and HR-only RBAC retrieval worked against Chroma, Qdrant, and
+pgvector. Hosted 429 responses are now retried using the provider's retry delay.
+
 ## Troubleshooting
 
 | Symptom | Fix |
@@ -360,6 +428,9 @@ physical phone still depends on serving the app over HTTPS (or localhost).
 | `GOOGLE_API_KEY is not configured` | Set `LLM_PROVIDER=google`, add a key from AI Studio, recreate the app |
 | Gemini model not found / 404 | Free-tier model availability changes; list models at `https://generativelanguage.googleapis.com/v1beta/openai/models` and update `OPENAI_CHAT_MODEL` / `OPENAI_EMBEDDING_MODEL` |
 | Gemini 429 "requests per day limit exceeded" | That model's free-tier daily quota is exhausted; switch `OPENAI_CHAT_MODEL` to an unused model such as `gemini-3.5-flash-lite`, recreate the app, or wait for the daily reset |
+| Gemini 429 "requests per minute" | The app retries automatically with the provider's delay. If it still fails, wait about a minute between demo questions |
+| Render first load takes ~1 minute | Free services sleep after 15 minutes; the first request wakes the container and reseeds the demo |
+| Render data disappeared after a restart | Expected on the free plan: its filesystem is ephemeral. Use Docker Compose for persistence |
 | Embedding dimension mismatch | Set `EMBEDDING_DIMENSIONS` to the model's output size, then clear and re-ingest; vectors from different models are incompatible |
 | Finance/IT answers warn about Qdrant | Start it: `docker compose up -d qdrant` |
 | Legal/Operations warn about pgvector | Start the `db` service; ensure the image is `pgvector/pgvector`, not plain Postgres. The container is published on host port **5433** so a native PostgreSQL on 5432 does not conflict |

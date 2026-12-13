@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from . import schemas
 from .config import settings
 from .db import Base, SessionLocal, engine
+from .hosted import reset_hosted_data, seed_hosted_demo
 from .routers import admin, auth, chat, departments
 from .seed import seed_core
 
@@ -22,10 +23,14 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if settings.hosted_demo and settings.hosted_reset:
+        reset_hosted_data()
     settings.ensure_dirs()
     Base.metadata.create_all(bind=engine)
     with SessionLocal() as db:
         admin_created = seed_core(db)
+        if settings.hosted_demo:
+            seed_hosted_demo(db)
     if admin_created:
         logger.warning(
             "Seeded default administrator %s with the configured ADMIN_PASSWORD. "
